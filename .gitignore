@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Numba / cache
+*.nbi
+*.nbc
+__numba__/
+
+# Office temporary files
+~$*.docx
+~$*.pptx
+~$*.xlsx
+*.tmp
+
+# OS
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Editors
+.vscode/
+.idea/
