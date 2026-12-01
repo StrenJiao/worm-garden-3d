@@ -62,6 +62,7 @@ python worm_garden_3d.py --selftest         :: run the 15 numerical tests and ex
 | `P` | toggle perspective / orthographic projection |
 | `F` | distance fog — four densities (off, 0.020, 0.045, 0.080) |
 | `T` | bilinear / nearest-neighbour texture filtering |
+| `F1` / `F3` | wireframe view / depth-buffer debug view |
 | `F5` / `F6` / `F7` | render scale up / down / adaptive quality on-off |
 | `N` | show / hide the player marker in the elevated view |
 | `G` | debug / demo helper: collect all four apples at once |
@@ -140,6 +141,7 @@ worm_garden_3d/
 ├── README.md                      this file
 ├── Report_Worm_Garden_3D.docx     technical report (6-10 pages)
 ├── demo/Demo_Worm_Garden_3D.mp4   2-4 minute screen recording
+├── demo/Debug_views.mp4           short clip of the F1 / F3 debug views
 ├── screenshots/                   figures used in the report
 ├── tests/test_renderer.py         automated test entry point
 └── original/Start2Dto3D.py        the provided 2D game, UNMODIFIED, for reference

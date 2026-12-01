@@ -694,6 +694,8 @@ class Renderer:
         self.use_numba = HAVE_NUMBA
         self.bilinear = False
         self.ghost = False
+        self.collect_edges = False
+        self.edges = []
         self.resize(width, height)
 
     def resize(self, width, height):
@@ -769,6 +771,11 @@ class Renderer:
     def _render_batch(self, screen, z, uv, shades, lut):
         if len(screen) == 0:
             return
+        if self.collect_edges:
+            for tri in screen:
+                self.edges.append((tri[0][0], tri[0][1], tri[1][0], tri[1][1]))
+                self.edges.append((tri[1][0], tri[1][1], tri[2][0], tri[2][1]))
+                self.edges.append((tri[2][0], tri[2][1], tri[0][0], tri[0][1]))
         # The bilinear filter is implemented in the NumPy rasteriser: keeping one
         # sampling path means the toggle always produces the same, tested result.
         if self.use_numba and not self.bilinear:
@@ -1071,6 +1078,7 @@ class App:
         self.sparkle_clock = 0.0
         self.spirit = False
         self.spirit_clock = 0.0
+        self.debug_view = None          # None | "wire" | "depth"
         self.modal = None
         self.frozen = False
         self.finish_locked = False
@@ -1981,6 +1989,16 @@ class App:
                     self.spirit = False
                     self.finish_locked = False
                     self.new_maze()
+                elif event.key == pygame.K_F1:
+                    self.debug_view = None if self.debug_view == "wire" else "wire"
+                    self.message = ("wireframe view" if self.debug_view == "wire"
+                                    else "solid view")
+                    self.message_age = 0.0
+                elif event.key == pygame.K_F3:
+                    self.debug_view = None if self.debug_view == "depth" else "depth"
+                    self.message = ("depth-buffer view" if self.debug_view == "depth"
+                                    else "solid view")
+                    self.message_age = 0.0
                 elif event.key == pygame.K_F5:
                     self.auto_quality = False
                     self.scale_index = (self.scale_index + 1) % len(RENDER_SCALES)
@@ -2052,6 +2070,7 @@ class App:
                           math.sin(theta) * math.sin(phi) * speed]),
                 random.choice(((255, 90, 120), (90, 190, 255), (255, 220, 90))),
                 0.35,
+                depth_test=False,          # the burst is an overlay effect
             )
 
     def unproject_ground(self, screen_pos):
@@ -2086,12 +2105,12 @@ class App:
             return None
         return origin + direction * t
 
-    def add_particle(self, pos, vel, colour, size):
+    def add_particle(self, pos, vel, colour, size, depth_test=True):
         self.particles.append({"pos": np.asarray(pos, dtype=np.float64),
                                "vel": np.asarray(vel, dtype=np.float64),
                                "life": 0.9, "max_life": 0.9,
                                "colour": np.array(colour, dtype=np.float32),
-                               "size": size})
+                               "size": size, "depth_test": depth_test})
         if len(self.particles) > MAX_PARTICLES:
             del self.particles[:len(self.particles) - MAX_PARTICLES]
 
@@ -2153,6 +2172,12 @@ class App:
         ppu = focal / max(1e-3, self.distance)
 
         self.renderer.begin(view, self.mode, focal, ppu, eye)
+        # the wireframe view needs the projected edges of everything that follows
+        if self.debug_view == "wire":
+            self.renderer.collect_edges = True
+            self.renderer.edges = []
+        else:
+            self.renderer.collect_edges = False
         self.renderer.draw(self.floor_tris, self.floor_uvs, self.grass_lut,
                            shade_index(self.shade(self.floor_tris)))
         self.renderer.draw(self.wall_tris, self.wall_uvs, self.stone_lut,
@@ -2162,12 +2187,27 @@ class App:
         self.draw_worm()
         self.draw_particles()
         self.apply_fog()
+
+        if self.debug_view == "depth":
+            self.shade_depth_buffer()
+        elif self.debug_view == "wire":
+            # flat dark background: only the projected edges are drawn afterwards
+            self.renderer.color[:] = (16, 18, 24)
         if self.modal is not None:
             self.blur_buffer()
 
         self.present()
         self.frame_ms = (time.perf_counter() - start) * 1000.0
         self.adapt_quality(time.time())
+        if self.debug_view == "wire" and self.renderer.edges:
+            scale_x = self.screen.get_width() / float(self.renderer.width)
+            scale_y = self.screen.get_height() / float(self.renderer.height)
+            colour = (90, 220, 140)
+            for x0, y0, x1, y1 in self.renderer.edges:
+                pygame.draw.line(self.screen, colour,
+                                 (x0 * scale_x, y0 * scale_y),
+                                 (x1 * scale_x, y1 * scale_y), 1)
+
         self.draw_hud(eye)
         if self.modal is not None:
             self.draw_modal()
@@ -2212,8 +2252,8 @@ class App:
             if not (0 <= sx < width and 0 <= sy < height):
                 continue
             ix, iy = int(sx), int(sy)
-            # no depth test: a firework must always be visible where it was clicked,
-            # even if a wall stands between the camera and the burst
+            if p.get("depth_test", True) and cam[2] >= renderer.depth[iy, ix]:
+                continue                       # hidden behind a wall (spark trail)
             fade = max(0.0, min(1.0, p["life"] / p["max_life"]))
             colour = np.clip(p["colour"] * (0.4 + 0.6 * fade), 0, 255).astype(np.uint8)
             radius = 1 if cam[2] > 4.0 else 2
@@ -2300,6 +2340,23 @@ class App:
                            close_rect.y + (close_rect.height - mark.get_height()) // 2))
         m["xrect"] = close_rect
 
+    def shade_depth_buffer(self):
+        """F3: colour the frame by distance so the nearest surfaces are obvious."""
+        depth = self.renderer.depth
+        finite = np.isfinite(depth)
+        if not finite.any():
+            return
+        near_value = float(depth[finite].min())
+        far_value = float(depth[finite].max())
+        span = max(1e-6, far_value - near_value)
+        t = np.clip((depth - near_value) / span, 0.0, 1.0)
+        t = np.where(finite, t, 1.0)
+        # near = warm orange, far = cold blue
+        r = 255.0 * (1.0 - t) + 20.0 * t
+        g = 120.0 * (1.0 - t) + 60.0 * t
+        b = 40.0 * (1.0 - t) + 220.0 * t
+        self.renderer.color[:] = np.stack([r, g, b], axis=-1).astype(np.uint8)
+
     def present(self):
         rgb = self.renderer.color
         h, w = rgb.shape[0], rgb.shape[1]
@@ -2347,6 +2404,7 @@ class App:
             f"  y {self.worm_y:4.2f}  yaw {math.degrees(self.worm_yaw):4.0f}",
             f"form       : {'SPIRIT' if self.spirit else ('BUTTERFLY (V)' if self.fly else 'WORM (V)')}"
             + ("   diving" if self.fly and self.dive > 0 else ""),
+            f"debug      : {self.debug_view or 'solid'}  (F1 wire / F3 depth)",
             f"fog {FOG_LEVELS[self.fog_index]:.3f} (F)   "
             f"filter {'bilinear' if self.bilinear else 'nearest'} (T)   "
             f"particles {len(self.particles)}",
