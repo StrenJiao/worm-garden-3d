@@ -154,9 +154,7 @@ The recording walks through the elevated view, both projections, camera orbiting
 vertical jump, apple collection, level completion, birds and particles, both extensions, the butterfly
 form and the spirit form.
 
-- Local file: `demo/Demo_Worm_Garden_3D.mp4` (H.264, 1080p).
-- If the file is too large for the repository, an unlisted upload is linked here instead:
-  *(link to be added)*
+- Local file: `demo/Demo_Worm_Garden_3D.mp4` (H.264, 1080p, about 50 MB).
 
 ## 9. External assets
 
